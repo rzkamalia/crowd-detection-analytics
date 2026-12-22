@@ -1,0 +1,254 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>CCTV Crowd Alerts</title>
+  <style>
+    body {
+      font-family: system-ui, -apple-system, sans-serif;
+      background: #ffffff;
+      color: #0f172a;
+      margin: 24px;
+    }
+    h1 { font-size: 20px; margin: 0 0 8px; }
+    h2 { font-size: 15px; margin: 20px 0 8px; color: #334155; }
+    .meta { color: #475569; font-size: 13px; margin-bottom: 16px; }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      background: #ffffff;
+      border: 1px solid #cbd5e1;
+      border-radius: 8px;
+      overflow: hidden;
+    }
+    th, td {
+      padding: 10px 14px;
+      text-align: left;
+      border-bottom: 1px solid #e2e8f0;
+      font-size: 14px;
+      vertical-align: middle;
+    }
+    th { background: #f8fafc; color: #0f172a; }
+    tr.crowd {
+      background: rgba(220, 38, 38, 0.14);
+      color: #991b1b;
+      font-weight: 600;
+    }
+    .empty { color: #64748b; padding: 16px; }
+    .snap-wrap { display: flex; align-items: center; gap: 10px; }
+    .snap-thumb {
+      width: 112px;
+      height: 64px;
+      object-fit: cover;
+      border-radius: 6px;
+      border: 1px solid #cbd5e1;
+      background: #f8fafc;
+      flex-shrink: 0;
+    }
+    .snap-path {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 12px;
+      color: #334155;
+      word-break: break-all;
+    }
+    a.snap-link { color: #1d4ed8; text-decoration: none; }
+    a.snap-link:hover { text-decoration: underline; }
+
+    .cctv-list {
+      list-style: none;
+      padding: 0;
+      margin: 0;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+    }
+    .cctv-btn {
+      background: #ffffff;
+      color: #0f172a;
+      border: 1px solid #cbd5e1;
+      border-radius: 8px;
+      padding: 8px 14px;
+      font-size: 14px;
+      cursor: pointer;
+    }
+    .cctv-btn:hover { background: #f8fafc; }
+    .cctv-btn.active {
+      background: #1d4ed8;
+      border-color: #1d4ed8;
+      color: #ffffff;
+    }
+    .viewer-panel {
+      display: none;
+      margin-top: 14px;
+      background: #ffffff;
+      border: 1px solid #cbd5e1;
+      border-radius: 8px;
+      padding: 12px;
+      max-width: 960px;
+    }
+    .viewer-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 10px;
+      font-size: 14px;
+    }
+    .viewer-actions { display: flex; gap: 12px; align-items: center; }
+    .close-btn {
+      background: #e2e8f0;
+      color: #0f172a;
+      border: 0;
+      border-radius: 6px;
+      padding: 6px 10px;
+      cursor: pointer;
+      font-size: 13px;
+    }
+    .close-btn:hover { background: #cbd5e1; }
+    .stream-img {
+      width: 100%;
+      aspect-ratio: 16 / 9;
+      object-fit: cover;
+      border-radius: 6px;
+      background: #f8fafc;
+      display: block;
+    }
+  </style>
+</head>
+<body>
+  <h1>Event-Driven Crowd Alert Dashboard</h1>
+  <div class="meta" id="meta">Menunggu data...</div>
+
+  <table>
+    <thead>
+      <tr>
+        <th>timestamp</th>
+        <th>camera_id</th>
+        <th>status</th>
+        <th>ema_count</th>
+        <th>peak_count</th>
+        <th>snapshot</th>
+      </tr>
+    </thead>
+    <tbody id="alert-body">
+      <tr><td colspan="6" class="empty">Belum ada alert aktif</td></tr>
+    </tbody>
+  </table>
+
+  <h2>Daftar CCTV (klik untuk buka stream)</h2>
+  <ul class="cctv-list">
+    <li><button type="button" class="cctv-btn" data-idx="0" data-label="Camera 0: C077">Camera 0: C077</button></li>
+    <li><button type="button" class="cctv-btn" data-idx="1" data-label="Camera 1: C079">Camera 1: C079</button></li>
+  </ul>
+
+  <div class="viewer-panel" id="viewer-panel">
+    <div class="viewer-header">
+      <strong id="viewer-title">-</strong>
+      <div class="viewer-actions">
+        <a class="snap-link" id="raw-feed-link" href="#" target="_blank" rel="noopener">Buka raw feed</a>
+        <button type="button" class="close-btn" id="close-viewer">Tutup</button>
+      </div>
+    </div>
+    <img class="stream-img" id="viewer-img" alt="CCTV stream" />
+  </div>
+
+  <script>
+    let lastVersion = null;
+    let lastUpdatedAt = null;
+
+    function escapeHtml(str) {
+      return String(str ?? "").replace(/[&<>"']/g, ch => ({
+        "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+      }[ch]));
+    }
+
+    function normalizeSnapshotUrl(rawPath) {
+      if (!rawPath || typeof rawPath !== "string") return null;
+      const cleaned = rawPath.replace(/\\/g, "/").replace(/^\/+/, "");
+      return cleaned.startsWith("logs/") ? "/" + cleaned : "/logs/" + cleaned;
+    }
+
+    function renderSnapshotCell(rawPath) {
+      const url = normalizeSnapshotUrl(rawPath);
+      if (!url) return '<span class="snap-path">-</span>';
+      const safePath = escapeHtml(rawPath);
+      const safeUrl = escapeHtml(url);
+      return `
+        <div class="snap-wrap">
+          <a class="snap-link" href="${safeUrl}" target="_blank" rel="noopener">
+            <img class="snap-thumb" src="${safeUrl}" alt="snapshot" loading="lazy" />
+          </a>
+          <a class="snap-link snap-path" href="${safeUrl}" target="_blank" rel="noopener">${safePath}</a>
+        </div>
+      `;
+    }
+
+    async function pollAlerts() {
+      try {
+        const res = await fetch("logs/active_alerts.json?_=" + Date.now(), { cache: "no-store" });
+        if (!res.ok) return;
+        const data = await res.json();
+        const version = data.version ?? 0;
+        const updatedAt = data.updated_at ?? "";
+
+        if (version === lastVersion && updatedAt === lastUpdatedAt) return;
+        lastVersion = version;
+        lastUpdatedAt = updatedAt;
+
+        const rows = data.active_alerts || [];
+        const tbody = document.getElementById("alert-body");
+
+        if (rows.length === 0) {
+          tbody.innerHTML = '<tr><td colspan="6" class="empty">Tidak ada kamera berstatus CROWD</td></tr>';
+        } else {
+          tbody.innerHTML = rows.map(r => `
+            <tr class="${r.status === "CROWD" ? "crowd" : ""}">
+              <td>${escapeHtml(r.timestamp ?? "-")}</td>
+              <td>${escapeHtml(r.camera_id ?? "-")}</td>
+              <td>${escapeHtml(r.status ?? "-")}</td>
+              <td>${escapeHtml(r.ema_count ?? "-")}</td>
+              <td>${escapeHtml(r.peak_count ?? "-")}</td>
+              <td>${renderSnapshotCell(r.snapshot_path)}</td>
+            </tr>
+          `).join("");
+        }
+
+        document.getElementById("meta").textContent =
+          `Version: ${version} | Updated: ${updatedAt || "-"} | Active: ${rows.length}`;
+      } catch (err) {
+        document.getElementById("meta").textContent = "Gagal baca logs/active_alerts.json";
+      }
+    }
+
+    const panel = document.getElementById("viewer-panel");
+    const viewerImg = document.getElementById("viewer-img");
+    const viewerTitle = document.getElementById("viewer-title");
+    const rawFeedLink = document.getElementById("raw-feed-link");
+    const buttons = Array.from(document.querySelectorAll(".cctv-btn"));
+
+    function closeViewer() {
+      viewerImg.removeAttribute("src");
+      panel.style.display = "none";
+      buttons.forEach(b => b.classList.remove("active"));
+    }
+
+    buttons.forEach(btn => {
+      btn.addEventListener("click", () => {
+        const idx = btn.dataset.idx;
+        const label = btn.dataset.label;
+        const feedUrl = `/feed/${idx}?_=${Date.now()}`;
+        buttons.forEach(b => b.classList.toggle("active", b === btn));
+        viewerTitle.textContent = label;
+        rawFeedLink.href = `/feed/${idx}`;
+        panel.style.display = "block";
+        viewerImg.src = feedUrl;
+      });
+    });
+
+    document.getElementById("close-viewer").addEventListener("click", closeViewer);
+
+    pollAlerts();
+    setInterval(pollAlerts, 1500);
+  </script>
+</body>
+</html>
